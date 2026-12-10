@@ -150,6 +150,17 @@ export function isNoResultsTask(task: DataforseoTaskLike): boolean {
 }
 
 /**
+ * DataForSEO's "Task completed with partial results" (40106): the task
+ * succeeded, but some requested SERP pages could not be retrieved after
+ * DataForSEO's own retries, and those pages are not billed. The returned items
+ * are real, so a deep rank check keeps them instead of discarding the keyword.
+ * @see https://docs.dataforseo.com/v3/appendix/errors/
+ */
+export function isPartialResultsTask(task: DataforseoTaskLike): boolean {
+  return task.status_code === 40106;
+}
+
+/**
  * Status codes where DataForSEO's own backend failed, returned on an HTTP 200
  * with a failed task. These are provider flakes, not our bug, so they classify
  * as UPSTREAM_UNAVAILABLE: the customer gets the retry-in-a-moment message
@@ -239,6 +250,8 @@ type AssertOkOptions = {
   classifyPath?: string;
   /** Treat DataForSEO's "no search results" (40501) as an empty success. */
   treatNoResultsAsEmpty?: boolean;
+  /** Accept DataForSEO's "partial results" (40106) and keep its items. */
+  acceptPartialResults?: boolean;
   /** Task status that counts as success. Live endpoints return 20000; task_post
    *  entries return 20100 "Task Created". */
   okTaskStatusCode?: number;
@@ -263,8 +276,13 @@ export function assertOk<T extends DataforseoTaskLike>(
       "DataForSEO returned an empty response",
     );
   }
-  const { classify, classifyPath, treatNoResultsAsEmpty, okTaskStatusCode } =
-    options;
+  const {
+    classify,
+    classifyPath,
+    treatNoResultsAsEmpty,
+    acceptPartialResults,
+    okTaskStatusCode,
+  } = options;
 
   if (response.status_code !== 20000) {
     const message = response.status_message || "DataForSEO request failed";
@@ -281,6 +299,7 @@ export function assertOk<T extends DataforseoTaskLike>(
 
   if (task.status_code !== (okTaskStatusCode ?? 20000)) {
     if (treatNoResultsAsEmpty && isNoResultsTask(task)) return task;
+    if (acceptPartialResults && isPartialResultsTask(task)) return task;
 
     const message = task.status_message || "DataForSEO task failed";
     const path = classifyPath ?? (task.path ? `/${task.path.join("/")}` : "");
