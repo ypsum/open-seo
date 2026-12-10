@@ -8,6 +8,7 @@ import {
   DataforseoChargedTaskError,
   invalidFieldName,
   isNoResultsTask,
+  isPartialResultsTask,
   isTaskInProgress,
   parseTaskItems,
   type DataforseoApiResponse,
@@ -251,7 +252,13 @@ export async function fetchRankCheckSerp(input: {
 
   // "No Search Results" (40501) is valid for obscure/new keywords — treat as an
   // empty result set rather than failing the whole rank-tracking run.
-  const task = assertOk(response, { treatNoResultsAsEmpty: true });
+  // "Partial results" (40106) means some deep pages were missing: keep the
+  // pages that came back. A miss is still rechecked by the retry rounds when
+  // the keyword has a known position.
+  const task = assertOk(response, {
+    treatNoResultsAsEmpty: true,
+    acceptPartialResults: true,
+  });
   const items = parseTaskItems(
     "google-organic-live-advanced",
     task,
@@ -389,7 +396,8 @@ export async function fetchRankCheckTaskResult(input: {
     return { status: "pending" };
   }
 
-  if (task.status_code !== 20000) {
+  // "Partial results" (40106) carries real items, same as the live path.
+  if (task.status_code !== 20000 && !isPartialResultsTask(task)) {
     // "No Search Results" is valid for obscure/new keywords — same treatment
     // as the live path's treatNoResultsAsEmpty.
     if (!isNoResultsTask(task)) {
