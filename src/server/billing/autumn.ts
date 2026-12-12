@@ -30,8 +30,9 @@ function loadAutumn(): Promise<Autumn> {
         // hot path, so keep the total retry window short: when Autumn is
         // rate-limiting or slow, an 8s backoff window held the isolate open
         // for seconds on every request and cascaded into region-wide
-        // congestion (incident 2026-07-06). Fail fast instead — a caller that
-        // can't gate surfaces an error rather than hanging.
+        // congestion (incident 2026-07-06). Fail fast instead. A call that
+        // gets no answer at all (an outage) is retried longer by the billing
+        // calls that use untilAutumnAnswers.
         retryConfig: {
           strategy: "backoff",
           backoff: {
@@ -94,6 +95,10 @@ export const autumn = {
             disabledBillingCustomer(args[0].customerId),
           )
         : loadAutumn().then((client) => client.customers.update(...args)),
+    delete: async (...args: Parameters<Autumn["customers"]["delete"]>) =>
+      (await isBillingDisabled())
+        ? billingDisabledError()
+        : loadAutumn().then((client) => client.customers.delete(...args)),
   },
   events: {
     aggregate: async (...args: Parameters<Autumn["events"]["aggregate"]>) =>
@@ -122,12 +127,24 @@ export const autumn = {
             success: true,
           })
         : loadAutumn().then((client) => client.balances.finalize(...args)),
+    update: async (...args: Parameters<Autumn["balances"]["update"]>) =>
+      (await isBillingDisabled())
+        ? local<Awaited<ReturnType<Autumn["balances"]["update"]>>>({
+            success: true,
+          })
+        : loadAutumn().then((client) => client.balances.update(...args)),
   },
   billing: {
     attach: async (...args: Parameters<Autumn["billing"]["attach"]>) =>
       (await isBillingDisabled())
         ? billingDisabledError()
         : loadAutumn().then((client) => client.billing.attach(...args)),
+    previewAttach: async (
+      ...args: Parameters<Autumn["billing"]["previewAttach"]>
+    ) =>
+      (await isBillingDisabled())
+        ? billingDisabledError()
+        : loadAutumn().then((client) => client.billing.previewAttach(...args)),
     openCustomerPortal: async (
       ...args: Parameters<Autumn["billing"]["openCustomerPortal"]>
     ) =>
@@ -136,6 +153,10 @@ export const autumn = {
         : loadAutumn().then((client) =>
             client.billing.openCustomerPortal(...args),
           ),
+    update: async (...args: Parameters<Autumn["billing"]["update"]>) =>
+      (await isBillingDisabled())
+        ? billingDisabledError()
+        : loadAutumn().then((client) => client.billing.update(...args)),
   },
 };
 

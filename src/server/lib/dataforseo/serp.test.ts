@@ -1,6 +1,9 @@
+/* eslint-disable max-lines -- fork (ypsum): our additions push this upstream file just over the limit */
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/lib/runtime-env", () => ({
+  // AUTH_MODE unset: the deployment holds the DataForSEO key.
+  getOptionalEnvValue: vi.fn(async () => undefined),
   getRequiredEnvValue: vi.fn(async () => "test-api-key"),
 }));
 
@@ -9,6 +12,7 @@ import {
   fetchLiveSerp,
   fetchLocalSerpTaskResult,
   fetchRankCheckTaskResult,
+  fetchSerpTaskResult,
   postLocalSerpTasks,
   postRankCheckTasks,
 } from "@/server/lib/dataforseo/serp";
@@ -97,7 +101,6 @@ describe("rank check task queue", () => {
       locationCode: 2840,
       languageCode: "en",
       depth: 20,
-      targetDomain: "example.com",
     });
 
     expect(
@@ -108,11 +111,13 @@ describe("rank check task queue", () => {
       ),
     ).toEqual(["https://api.dataforseo.com/v3/serp/google/organic/task_post"]);
 
-    // Fork (ypsum): no posted task asks DataForSEO to stop crawling early,
-    // its match ignores google.com/goto redirects.
+    // DataForSEO rejects tasks carrying stop_crawl_on_match or its related
+    // parameters from November 23, 2026.
     expect(
       JSON.stringify(parseDataforseoRequestBody(fetchMock.mock.calls[0]?.[1])),
-    ).not.toContain("stop_crawl_on_match");
+    ).not.toMatch(
+      /stop_crawl_on_match|target_search_mode|find_targets_in|ignore_targets_in/,
+    );
     expect(result.data).toEqual([
       {
         keyword: "alpha",
@@ -258,7 +263,13 @@ describe("rank check task queue", () => {
         ],
       },
     });
+  });
 
+  it("credits results wrapped in a google.com/goto redirect to the site in their breadcrumb", async () => {
+    const goto = {
+      domain: "google.com",
+      url: "https://google.com/goto?url=CAES",
+    };
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>().mockResolvedValue(
@@ -266,28 +277,42 @@ describe("rank check task queue", () => {
           status_code: 20000,
           tasks: [
             {
-              id: "t",
-              status_code: 20100,
+              id: "task-a",
+              status_code: 20000,
               cost: 0,
-              data: { tag: "kw-1:desktop" },
+              path: ["v3", "serp", "google", "organic", "task_get", "advanced"],
+              result: [
+                {
+                  items: [
+                    {
+                      type: "organic",
+                      rank_group: 1,
+                      ...goto,
+                      breadcrumb: "230+ comments · 2 years ago",
+                    },
+                    {
+                      type: "organic",
+                      rank_group: 2,
+                      ...goto,
+                      breadcrumb: "https://www.example.com › blog",
+                    },
+                  ],
+                },
+              ],
             },
           ],
         }),
       ),
     );
-    await postRankCheckTasks({
-      tasks: [{ keyword: "alpha", keywordId: "kw-1", device: "desktop" }],
-      locationCode: 2840,
-      languageCode: "en",
-      depth: 20,
+
+    const outcome = await fetchRankCheckTaskResult({
+      taskId: "task-a",
+      keywordId: "kw-1",
+      keyword: "alpha",
       targetDomain: "example.com",
-      competitorDomains: ["rival.de"],
     });
-    expect(
-      JSON.stringify(
-        parseDataforseoRequestBody(vi.mocked(fetch).mock.calls[0]?.[1]),
-      ),
-    ).not.toContain("stop_crawl_on_match");
+
+    expect(outcome).toMatchObject({ result: { position: 2 } });
   });
 });
 
@@ -413,5 +438,23 @@ describe("Maps task queue", () => {
       status: "completed",
       items: [],
     });
+  });
+});
+
+describe("fetchSerpTaskResult", () => {
+  it("stops waiting on a poll when its signal fires", async () => {
+    const fetchMock = vi.fn<typeof fetch>(
+      async (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("Timed out", "TimeoutError"));
+          });
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      fetchSerpTaskResult("read-1", AbortSignal.timeout(1)),
+    ).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE" });
   });
 });

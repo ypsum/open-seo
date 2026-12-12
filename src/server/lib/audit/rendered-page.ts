@@ -7,6 +7,7 @@ import {
   CLOUDFLARE_RENDER_TIMEOUT_MS,
   type RenderUsage,
 } from "@/shared/audit-rendering";
+import { callContext } from "@/server/lib/context/client";
 import { classifyFetch } from "./classify-fetch";
 import { MAX_HTML_BYTES, readTextUpTo, truncateToBytes } from "./html-response";
 import { isCrawlableUrl } from "./url-policy";
@@ -16,7 +17,8 @@ type RenderOptions = {
   // Either renderer may be missing: Docker has no browser binding, and the
   // Context key is optional on self-hosted Cloudflare deployments.
   browser?: Pick<BrowserRun, "quickAction">;
-  contextApiKey?: string;
+  // Reaches Context.dev authenticated (provider-access.ts).
+  contextFetch?: typeof fetch | null;
   /** Logged with each attempt; reads outside an audit have none. */
   auditId?: string;
   // Counts every provider attempt, including rejected ones: both providers
@@ -33,12 +35,6 @@ const cloudflareSchema = z.object({
     headers: z.record(z.string(), z.string()).optional(),
   }),
 });
-// Context includes key_metadata on every authenticated response, error or not.
-const usageSchema = z.object({
-  key_metadata: z
-    .object({ credits_consumed: z.number().nonnegative().optional() })
-    .optional(),
-});
 const contextSchema = z.object({
   success: z.literal(true),
   type: z.literal("html"),
@@ -47,19 +43,17 @@ const contextSchema = z.object({
   finalDOMState: z.literal("loaded"),
 });
 
-// JSON escaping can expand an HTML byte up to sixfold. Bound the transport
-// before JSON.parse as well as the decoded HTML before it reaches the parser.
+// JSON escaping can expand HTML several-fold. Bound the transport before
+// JSON.parse as well as the decoded HTML before it reaches the parser.
 // A body cut off at the bound is incomplete JSON, so parsing rejects it.
-const MAX_RESPONSE_BYTES = 8 * MAX_HTML_BYTES;
-async function readProviderJson(
-  response: Response | BrowserResponse,
-): Promise<unknown> {
+const MAX_RESPONSE_BYTES = 4 * MAX_HTML_BYTES;
+async function readProviderJson(response: BrowserResponse): Promise<unknown> {
   return JSON.parse(await readTextUpTo(response, MAX_RESPONSE_BYTES));
 }
 
 /**
- * The rendered HTML to analyze: the same first 1 MiB the direct crawl keeps,
- * which still holds the metadata and navigation the audit reads.
+ * The rendered HTML to analyze: the same first MAX_HTML_BYTES the direct
+ * crawl keeps.
  */
 function usableHtml(url: string, finalUrl: string, html: string) {
   // The existing direct fetch records redirects one hop at a time. A browser
@@ -114,40 +108,34 @@ async function renderWithCloudflare(
 
 async function renderWithContext(
   url: string,
-  contextApiKey: string,
+  contextFetch: typeof fetch,
 ): Promise<{
   html: string | null;
   credits: number;
   httpStatus: number | null;
 }> {
-  const endpoint = new URL("https://api.context.dev/v1/web/scrape/html");
-  endpoint.search = new URLSearchParams({
-    url,
-    maxAgeMs: "0",
-    useMainContentOnly: "false",
-    waitForMs: "1000",
-    "pdf[shouldParse]": "false",
-    "timeoutOpts[milliseconds]": "30000",
-    "timeoutOpts[behavior]": "fail",
-  }).toString();
-
   let html: string | null = null;
   let creditsUsed: number | null = null;
   let httpStatus: number | null = null;
   try {
-    const response = await fetch(endpoint, {
-      headers: { Authorization: `Bearer ${contextApiKey}` },
-      signal: AbortSignal.timeout(35_000),
+    const response = await callContext(contextFetch, {
+      path: "/web/scrape/html",
+      query: {
+        url,
+        maxAgeMs: "0",
+        useMainContentOnly: "false",
+        waitForMs: "1000",
+        "pdf[shouldParse]": "false",
+        "timeoutOpts[milliseconds]": "30000",
+        "timeoutOpts[behavior]": "fail",
+      },
+      timeoutMs: 35_000,
     });
     httpStatus = response.status;
-    const json = await readProviderJson(response);
     // Usage first: a rejected or partial document still cost a credit.
-    const usage = usageSchema.safeParse(json);
-    creditsUsed = usage.success
-      ? (usage.data.key_metadata?.credits_consumed ?? null)
-      : null;
+    creditsUsed = response.credits;
     if (!response.ok) throw new Error(`Rendering provider HTTP ${httpStatus}`);
-    const data = contextSchema.parse(json);
+    const data = contextSchema.parse(response.json);
     html = usableHtml(url, data.metadata.finalUrl, data.html);
   } catch {
     // Provider bodies/errors can contain page data or credentials. Nothing
@@ -182,10 +170,10 @@ async function renderPage(
     if (page) return page;
   }
 
-  if (options.contextApiKey) {
+  if (options.contextFetch) {
     const { html, credits, httpStatus } = await renderWithContext(
       url,
-      options.contextApiKey,
+      options.contextFetch,
     );
     options.usage.contextCredits += credits;
     console.info("site_audit:render", {

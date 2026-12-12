@@ -3,7 +3,7 @@ import { getKeywordOpportunitiesTool } from "./get-keyword-opportunities";
 import { makeToolContext } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
-  getProjectForOrganization: vi.fn(),
+  getAccessibleProject: vi.fn(),
   getPerformance: vi.fn(),
   adsSearchVolume: vi.fn(),
   getConfigs: vi.fn(),
@@ -20,7 +20,7 @@ vi.mock("@/server/lib/r2-cache", () => ({
 }));
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
-    getProjectForOrganization: mocks.getProjectForOrganization,
+    getAccessibleProject: mocks.getAccessibleProject,
   },
 }));
 vi.mock("@/server/auth/repositories/AuthRepository", () => ({
@@ -43,7 +43,7 @@ vi.mock("@/server/lib/dataforseo", () => ({
 
 describe("get_keyword_opportunities", () => {
   beforeEach(() => {
-    mocks.getProjectForOrganization.mockResolvedValue({
+    mocks.getAccessibleProject.mockResolvedValue({
       id: "project_1",
       name: "Osteopathie im Kontor",
       domain: "own.de",

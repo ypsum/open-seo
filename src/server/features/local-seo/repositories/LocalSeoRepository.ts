@@ -54,6 +54,37 @@ async function createTracker(
   ]);
 }
 
+async function updateTrackerArea(
+  projectId: string,
+  trackerId: string,
+  area: Pick<
+    LocalTrackerRow,
+    "gridSize" | "spacingKm" | "latitude" | "longitude"
+  >,
+) {
+  await db
+    .update(localRankTrackers)
+    .set(area)
+    .where(
+      and(
+        eq(localRankTrackers.projectId, projectId),
+        eq(localRankTrackers.id, trackerId),
+      ),
+    );
+}
+
+/** The tracker's keywords, checks and results are deleted with it by cascade. */
+async function deleteTracker(projectId: string, trackerId: string) {
+  await db
+    .delete(localRankTrackers)
+    .where(
+      and(
+        eq(localRankTrackers.projectId, projectId),
+        eq(localRankTrackers.id, trackerId),
+      ),
+    );
+}
+
 async function listChecks(projectId: string, trackerId: string) {
   return db
     .select()
@@ -253,6 +284,30 @@ async function getPoints(scanId: string) {
     .orderBy(asc(localRankPoints.row), asc(localRankPoints.col));
 }
 
+/** The pins of several scans in one read, without each pin's businesses. */
+async function getPointsForScans(projectId: string, scanIds: string[]) {
+  if (!scanIds.length) return [];
+  return db
+    .select({
+      scanId: localRankPoints.scanId,
+      row: localRankPoints.row,
+      col: localRankPoints.col,
+      latitude: localRankPoints.latitude,
+      longitude: localRankPoints.longitude,
+      status: localRankPoints.status,
+      rank: localRankPoints.rank,
+    })
+    .from(localRankPoints)
+    .innerJoin(localRankScans, eq(localRankScans.id, localRankPoints.scanId))
+    .where(
+      and(
+        eq(localRankScans.projectId, projectId),
+        inArray(localRankPoints.scanId, scanIds),
+      ),
+    )
+    .orderBy(asc(localRankPoints.row), asc(localRankPoints.col));
+}
+
 async function savePoint(
   point: LocalPointRow,
   businesses: BusinessRow[],
@@ -342,6 +397,8 @@ export const LocalSeoRepository = {
   listTrackers,
   getTracker,
   createTracker,
+  updateTrackerArea,
+  deleteTracker,
   getKeywords,
   saveKeywords,
   listChecks,
@@ -355,6 +412,7 @@ export const LocalSeoRepository = {
   updateCheck,
   updateScan,
   getPoints,
+  getPointsForScans,
   savePoint,
   failPoint,
   failPendingPoints,
