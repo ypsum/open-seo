@@ -1,6 +1,6 @@
 // Fork (ypsum): where the tracked site shows up in the map pack and the AI
 // Overview, read off the same results page as the organic position.
-import { MapPin, Sparkles } from "lucide-react";
+import { MapPin, Sparkle } from "@phosphor-icons/react";
 import { Badge } from "@/client/components/ui/badge";
 import type { RankTrackingDeviceResult } from "@/types/schemas/rank-tracking";
 
@@ -37,7 +37,7 @@ export function SerpPresenceTags({
               : "The AI Overview mentions your business but does not link your site"
           }
         >
-          <Sparkles />
+          <Sparkle />
           {aiOverview.linked ? "AI linked" : "AI mentioned"}
         </Badge>
       )}

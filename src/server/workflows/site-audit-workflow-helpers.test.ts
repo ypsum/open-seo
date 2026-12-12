@@ -18,26 +18,33 @@ const PAGE_HTML =
  * Answer each fetch with the next reply, repeating the last one. Every call
  * builds a fresh Response: a body can only be read (or cancelled) once.
  */
-function stubFetch(...replies: Array<{ status: number; retryAfter?: string }>) {
+function stubFetch(
+  ...replies: Array<{
+    status: number;
+    retryAfter?: string;
+    contentType?: string;
+  }>
+) {
   let index = 0;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
     const reply = replies[Math.min(index++, replies.length - 1)];
     return new Response(PAGE_HTML, {
       status: reply.status,
       headers: {
-        "content-type": "text/html",
+        "content-type": reply.contentType ?? "text/html",
         ...(reply.retryAfter ? { "retry-after": reply.retryAfter } : {}),
       },
     });
   });
 }
 
-function crawl() {
+function crawl(options?: Parameters<typeof crawlPage>[4]) {
   return crawlPage(
     PAGE_URL,
     0,
     false,
     createCrawlThrottle(Date.now() + 90_000),
+    options,
   );
 }
 
@@ -96,6 +103,38 @@ describe("crawlPage", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(page?.fetchClass).toBe("blocked");
+  });
+
+  it("renders a page blocked by a 403 that isn't HTML", async () => {
+    // Shared-host firewalls refuse before the site, often without an HTML page.
+    stubFetch({ status: 403, contentType: "text/plain" });
+
+    const page = await crawl({
+      render: async () => ({ html: PAGE_HTML, status: 200 }),
+    });
+
+    expect(page).toMatchObject({
+      statusCode: 200,
+      fetchClass: "ok",
+      title: "A page",
+    });
+  });
+
+  it("reads the body of a page with over 1 MB of inline CSS", async () => {
+    // Themes like Avada inline their whole stylesheet in the head.
+    const css = `.a{color:red}`.repeat(100_000);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        `<html><head><title>Heavy</title><style>${css}</style></head>` +
+          `<body><h1>Heavy page</h1><p>Some words here</p><a href="/next">Next</a></body></html>`,
+        { headers: { "content-type": "text/html" } },
+      ),
+    );
+
+    const page = await crawl();
+
+    expect(page).toMatchObject({ h1Count: 1, wordCount: 6 });
+    expect(page?.links).toHaveLength(1);
   });
 
   it("preserves extracted metadata and nested values when releasing the HTML", async () => {

@@ -1,27 +1,60 @@
+import { env } from "cloudflare:workers";
 import { createServerFn } from "@tanstack/react-start";
 import { APIError } from "better-auth/api";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { getAuth, getHostedBaseUrl } from "@/lib/auth";
-import { isHostedAuthMode } from "@/lib/auth-mode";
+import { isEveryAppAuthMode, isHostedAuthMode } from "@/lib/auth-mode";
 import { hasOrgPermission } from "@/lib/org-permissions";
 import { consumeInvitationSendBudget } from "@/server/auth/invitation-send-limit";
 import { requireOrgPermission } from "@/server/auth/org-gate";
 import { transferOrganizationOwnership } from "@/server/auth/ownership-transfer";
+import {
+  listTeamPicks,
+  resolveTeamAccess,
+  setInvitationAccess,
+  setTeamMemberAccess,
+  teamProjectIdsSchema,
+} from "@/server/auth/team-access";
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
 import { sendHostedInvitationEmail } from "@/server/email/loops";
+import { ProjectService } from "@/server/features/projects/services/ProjectService";
 import { AppError } from "@/server/lib/errors";
-import { env } from "cloudflare:workers";
 import { requireAuthenticatedContext } from "@/serverFunctions/middleware";
+
+/** Teams, invitations and ownership live on the Every App gateway. */
+function refuseBehindEveryAppGateway() {
+  if (isEveryAppAuthMode(env.AUTH_MODE)) throw new AppError("NOT_FOUND");
+}
 
 // The client's source of truth for "who am I in this organization": the active
 // org, the caller's role from their member row (resolved server-side by
 // ensure-user), and every organization they belong to (for the switcher). Used
 // to gate billing/team UI; the server functions and better-auth endpoints
 // re-enforce every permission regardless.
+//
+// Behind an Every App gateway the gateway owns organizations, teams and
+// invitations: the request's signed identity names the one organization and
+// role, member rows are never listed or trusted, and the team functions below
+// refuse (the UI that calls them is hosted-only).
 export const getOrganizationContext = createServerFn({ method: "GET" })
   .middleware(requireAuthenticatedContext)
   .handler(async ({ context }) => {
+    if (isEveryAppAuthMode(env.AUTH_MODE)) {
+      const organizationName = "Organization";
+      return {
+        organizationId: context.organizationId,
+        organizationName,
+        role: context.role,
+        organizations: [
+          {
+            organizationId: context.organizationId,
+            organizationName,
+            role: context.role,
+          },
+        ],
+      };
+    }
     const memberships = await AuthRepository.listMembershipsForUser(
       context.userId,
     );
@@ -40,10 +73,13 @@ export const getOrganizationContext = createServerFn({ method: "GET" })
 // Team data for the organization settings tab. Pending invitations are
 // sensitive (invitee emails, inviter ids) and should only be visible to callers
 // who can manage invitations; the server filters them here so the client cannot
-// bypass the gate by calling the underlying endpoint directly.
+// bypass the gate by calling the underlying endpoint directly. The same goes
+// for which projects each member was picked for (projectIds; null opens
+// every project).
 export const getTeam = createServerFn({ method: "GET" })
   .middleware(requireAuthenticatedContext)
   .handler(async ({ context }) => {
+    refuseBehindEveryAppGateway();
     const fullOrganization = await getAuth().api.getFullOrganization({
       headers: getRequest().headers,
       query: { organizationId: context.organizationId },
@@ -56,16 +92,38 @@ export const getTeam = createServerFn({ method: "GET" })
       invitation: ["create"],
     });
     const now = Date.now();
+    // Only for callers who manage the team; everyone else gets null.
+    const picks = canViewInvitations
+      ? await listTeamPicks(context.organizationId)
+      : null;
+    const pickedProjectIds = (role: string, picked: string[] | undefined) =>
+      !picks || hasOrgPermission(role, { project: ["accessAll"] })
+        ? null
+        : (picked ?? []);
     const pendingInvitations = canViewInvitations
-      ? (fullOrganization.invitations ?? []).filter(
-          (invitation) =>
-            invitation.status === "pending" &&
-            new Date(invitation.expiresAt).getTime() > now,
-        )
+      ? (fullOrganization.invitations ?? [])
+          .filter(
+            (invitation) =>
+              invitation.status === "pending" &&
+              new Date(invitation.expiresAt).getTime() > now,
+          )
+          .map((invitation) => ({
+            ...invitation,
+            projectIds: pickedProjectIds(
+              invitation.role ?? "member",
+              picks?.byInvitation.get(invitation.id),
+            ),
+          }))
       : [];
 
     return {
-      members: fullOrganization.members ?? [],
+      members: (fullOrganization.members ?? []).map((member) => ({
+        ...member,
+        projectIds: pickedProjectIds(
+          member.role,
+          picks?.byMember.get(member.id),
+        ),
+      })),
       pendingInvitations,
     };
   });
@@ -74,33 +132,62 @@ const switchOrganizationSchema = z.object({
   organizationId: z.string().min(1),
 });
 
-// Switch the active organization and persist the choice so the next sign-in
-// lands in the same org (session hook reads user.lastActiveOrganizationId).
+// Make one of the user's organizations active and persist the choice so the
+// next sign-in lands in the same org (session hook reads
+// user.lastActiveOrganizationId).
+async function activateOrganization(userId: string, organizationId: string) {
+  refuseBehindEveryAppGateway();
+  const membership = await AuthRepository.getMembership(userId, organizationId);
+  if (!membership) {
+    throw new AppError("NOT_FOUND");
+  }
+
+  await getAuth().api.setActiveOrganization({
+    headers: getRequest().headers,
+    body: { organizationId },
+  });
+  await AuthRepository.setLastActiveOrganization(userId, organizationId);
+}
+
 export const switchOrganization = createServerFn({ method: "POST" })
   .middleware(requireAuthenticatedContext)
   .validator(switchOrganizationSchema)
   .handler(async ({ data, context }) => {
-    const membership = await AuthRepository.getMembership(
-      context.userId,
-      data.organizationId,
-    );
-    if (!membership) {
-      throw new AppError("NOT_FOUND");
-    }
-
-    await getAuth().api.setActiveOrganization({
-      headers: getRequest().headers,
-      body: { organizationId: data.organizationId },
-    });
-    await AuthRepository.setLastActiveOrganization(
-      context.userId,
-      data.organizationId,
-    );
-
+    await activateOrganization(context.userId, data.organizationId);
     return { organizationId: data.organizationId };
   });
 
-const sendInvitationSchema = z.object({ email: z.string().email() });
+// A link to a project in another of the user's organizations (one an agent
+// set up as a guest, then claimed, or a teammate's) opens it in that
+// organization instead of bouncing to the active one's home page. Only when
+// the user can open the project there: a member's unpicked project would
+// otherwise reload into the same refusal.
+export const switchToProjectOrganization = createServerFn({ method: "POST" })
+  .middleware(requireAuthenticatedContext)
+  .validator(z.object({ projectId: z.string().min(1) }))
+  .handler(async ({ data, context }) => {
+    const organizationId = await ProjectService.getProjectOrganizationId(
+      data.projectId,
+    );
+    const membership = organizationId
+      ? await AuthRepository.getMembership(context.userId, organizationId)
+      : null;
+    const project =
+      organizationId && membership
+        ? await ProjectService.getAccessibleProject(
+            { organizationId, userId: context.userId, role: membership.role },
+            data.projectId,
+          )
+        : null;
+    if (!organizationId || !project) throw new AppError("NOT_FOUND");
+    await activateOrganization(context.userId, organizationId);
+    return { organizationId };
+  });
+
+const sendInvitationSchema = z.object({
+  email: z.string().email(),
+  projectIds: teamProjectIdsSchema,
+});
 
 // Invite (or re-invite) a teammate. better-auth creates the pending
 // invitation — its server-side checks (inviter must be a member with invite
@@ -113,10 +200,18 @@ export const sendTeamInvitation = createServerFn({ method: "POST" })
   .middleware(requireAuthenticatedContext)
   .validator(sendInvitationSchema)
   .handler(async ({ data, context }) => {
+    refuseBehindEveryAppGateway();
     // Defense in depth: fail-closed locally before touching the rate-limit
     // budget or calling the plugin, so the budget cannot be exhausted by
     // low-privilege callers.
     requireOrgPermission(context, { invitation: ["create"] });
+
+    // Validate the picks before the invitation is created or re-sent, so a
+    // bad pick never leaves it half-changed.
+    const access = await resolveTeamAccess(
+      context.organizationId,
+      data.projectIds,
+    );
 
     await consumeInvitationSendBudget(context.organizationId, data.email);
 
@@ -125,7 +220,8 @@ export const sendTeamInvitation = createServerFn({ method: "POST" })
         headers: getRequest().headers,
         body: {
           email: data.email,
-          role: "admin",
+          // Written again below with the picks, which a re-send may change.
+          role: access.role,
           resend: true,
           // Bind the invitation to the request's resolved org, not the session's
           // active-organization hint, which can be stale after a switch.
@@ -142,6 +238,8 @@ export const sendTeamInvitation = createServerFn({ method: "POST" })
         }
         throw error;
       });
+
+    await setInvitationAccess(invitation.id, access);
 
     const [inviter, memberships] = await Promise.all([
       AuthRepository.getHostedUser(context.userId),
@@ -176,6 +274,24 @@ export const sendTeamInvitation = createServerFn({ method: "POST" })
     return { invitationId: invitation.id, inviteUrl: undefined };
   });
 
+const setMemberAccessSchema = z.object({
+  memberId: z.string().min(1),
+  projectIds: teamProjectIdsSchema,
+});
+
+// Every project (Admin) or only the picked ones (Member). Runs here rather
+// than through better-auth's update-member-role so the role and the picked
+// projects change together.
+export const setMemberAccess = createServerFn({ method: "POST" })
+  .middleware(requireAuthenticatedContext)
+  .validator(setMemberAccessSchema)
+  .handler(async ({ data, context }) => {
+    refuseBehindEveryAppGateway();
+    requireOrgPermission(context, { member: ["update"] });
+    await setTeamMemberAccess(context, data.memberId, data.projectIds);
+    return { memberId: data.memberId };
+  });
+
 const transferOwnershipSchema = z.object({ memberId: z.string().min(1) });
 
 // Owner-only. Runs here rather than through better-auth's update-member-role,
@@ -185,6 +301,7 @@ export const transferOwnership = createServerFn({ method: "POST" })
   .middleware(requireAuthenticatedContext)
   .validator(transferOwnershipSchema)
   .handler(async ({ data, context }) => {
+    refuseBehindEveryAppGateway();
     await transferOrganizationOwnership(context, data.memberId);
     return { memberId: data.memberId };
   });

@@ -3,14 +3,14 @@ import { createLocalTrackerTool } from "./local-tracker-tools";
 import { makeToolContext } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
-  getProjectForOrganization: vi.fn(),
+  getAccessibleProject: vi.fn(),
   lookupBusiness: vi.fn(),
   createTracker: vi.fn(),
 }));
 
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
-    getProjectForOrganization: mocks.getProjectForOrganization,
+    getAccessibleProject: mocks.getAccessibleProject,
   },
 }));
 vi.mock("@/server/auth/repositories/AuthRepository", () => ({
@@ -34,12 +34,12 @@ const business = {
 
 describe("create_local_tracker", () => {
   beforeEach(() => {
-    mocks.getProjectForOrganization.mockResolvedValue({
+    mocks.getAccessibleProject.mockResolvedValue({
       id: "project_1",
       locationCode: 2276,
       languageCode: "de",
     });
-    mocks.lookupBusiness.mockResolvedValue(business);
+    mocks.lookupBusiness.mockResolvedValue([{ business }]);
     mocks.createTracker.mockImplementation(
       async (input: { gridSize: number }) => ({
         id: "tracker_1",
@@ -55,6 +55,7 @@ describe("create_local_tracker", () => {
       {
         projectId: "project_1",
         businessQuery: "Osteopathie im Kontor Hamburg",
+        businessLocationName: "Hamburg,Hamburg,Germany",
         keywords: ["osteopathie hamburg"],
         gridSize: 9,
         spacingKm: 1,
@@ -76,12 +77,13 @@ describe("create_local_tracker", () => {
   });
 
   it("refuses without a listing", async () => {
-    mocks.lookupBusiness.mockResolvedValue(null);
+    mocks.lookupBusiness.mockResolvedValue([]);
     await expect(
       createLocalTrackerTool.handler(
         {
           projectId: "project_1",
           businessQuery: "nowhere",
+          businessLocationName: "Hamburg,Hamburg,Germany",
           keywords: ["x"],
           gridSize: 3,
           spacingKm: 1,

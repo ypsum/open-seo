@@ -4,7 +4,7 @@ import { scanListingsTool } from "./listing-tools";
 import { makeToolContext } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
-  getProjectForOrganization: vi.fn(),
+  getAccessibleProject: vi.fn(),
   live: vi.fn(),
   put: vi.fn(),
 }));
@@ -14,7 +14,7 @@ vi.mock("cloudflare:workers", () => ({
 }));
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
-    getProjectForOrganization: mocks.getProjectForOrganization,
+    getAccessibleProject: mocks.getAccessibleProject,
   },
 }));
 vi.mock("@/server/auth/repositories/AuthRepository", () => ({
@@ -43,7 +43,7 @@ const organic = (url: string, title: string, description: string) => ({
 
 describe("scan_listings", () => {
   beforeEach(() => {
-    mocks.getProjectForOrganization.mockResolvedValue({
+    mocks.getAccessibleProject.mockResolvedValue({
       id: "project_1",
       locationCode: 2276,
       languageCode: "de",

@@ -67,7 +67,7 @@ function aggregateByQuery(
     keys?: string[];
     clicks: number;
     impressions: number;
-    position: number;
+    position?: number;
   }[],
 ) {
   const byQuery = new Map<string, QueryAggregate>();
@@ -83,7 +83,7 @@ function aggregateByQuery(
     };
     entry.clicks += row.clicks;
     entry.impressions += row.impressions;
-    entry.weightedPosition += row.position * row.impressions;
+    entry.weightedPosition += (row.position ?? 0) * row.impressions;
     if (page)
       entry.pages.set(page, (entry.pages.get(page) ?? 0) + row.impressions);
     byQuery.set(query, entry);
@@ -225,7 +225,7 @@ async function getKeywordOpportunities(
 
   // The oldest tracker's place is the business's home market (configs come
   // oldest first); without a local tracker volume stays national.
-  const configs = await RankTrackingService.getConfigs(input.projectId);
+  const configs = await RankTrackingService.getConfigs(input.projectId, null);
   const volumeLocation =
     configs.find((config) => config.locationName)?.locationName ?? null;
   const [volumes, tracked] = await Promise.all([

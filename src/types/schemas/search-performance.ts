@@ -1,5 +1,10 @@
 import { z } from "zod";
 import {
+  GSC_BRANDED_CLASSIFICATIONS,
+  GSC_SEARCH_SCOPES,
+  type GscSearchScope,
+} from "@/shared/gsc";
+import {
   optionalSearchPositiveIntParam,
   searchTextParam,
 } from "@/types/schemas/domain";
@@ -12,6 +17,57 @@ export const SEARCH_PERFORMANCE_RANGES = [
   "last_28_days",
   "last_3_months",
 ] as const;
+
+/** Search Console reports the page offers. Web multimodal, Discover, and Google
+ *  News have no queries; Discover and Google News also have no position. */
+export const SEARCH_PERFORMANCE_TYPES = [
+  "web",
+  "webMultimodal",
+  "discover",
+  "googleNews",
+] as const;
+export type SearchPerformanceType = (typeof SEARCH_PERFORMANCE_TYPES)[number];
+
+export const SEARCH_PERFORMANCE_SCOPES = GSC_SEARCH_SCOPES;
+export type SearchPerformanceScope = GscSearchScope;
+
+/** Google supports `scope: "generativeAi"` on web, web multimodal, and Discover. */
+export function searchTypeSupportsGenerativeAi(
+  type: SearchPerformanceType,
+): boolean {
+  return type === "web" || type === "webMultimodal" || type === "discover";
+}
+
+/** Drop a leftover `generativeAi` scope when the active search type rejects it. */
+export function effectiveSearchScope(
+  type: SearchPerformanceType,
+  scope?: SearchPerformanceScope,
+): SearchPerformanceScope {
+  return scope === "generativeAi" && searchTypeSupportsGenerativeAi(type)
+    ? "generativeAi"
+    : "overall";
+}
+
+/** Only overall Web search reports individual queries (and branded splits). */
+export function searchSupportsQueries(
+  type: SearchPerformanceType,
+  scope: SearchPerformanceScope,
+): boolean {
+  return type === "web" && scope === "overall";
+}
+
+/** Average position is reported on overall Web and Web multimodal only. */
+export function searchSupportsPosition(
+  type: SearchPerformanceType,
+  scope: SearchPerformanceScope,
+): boolean {
+  return (type === "web" || type === "webMultimodal") && scope === "overall";
+}
+
+/** Google rejects a device filter on Discover. */
+export function searchSupportsDevice(type: SearchPerformanceType): boolean {
+  return type !== "discover";
+}
 
 /** Device values exactly as the GSC `device` dimension returns/accepts them. */
 export const GSC_DEVICES = ["DESKTOP", "MOBILE", "TABLET"] as const;
@@ -36,8 +92,13 @@ const searchPerformanceFilterShape = {
     })
     .optional(),
   projectId: z.string().min(1),
+  searchType: z.enum(SEARCH_PERFORMANCE_TYPES).default("web"),
+  searchScope: z.enum(SEARCH_PERFORMANCE_SCOPES).default("overall"),
   dateRange: z.enum(SEARCH_PERFORMANCE_RANGES).default("last_28_days"),
   device: z.enum(GSC_DEVICES).optional(),
+  // Google's own branded/non-branded split of queries. It can't be combined
+  // with a query filter, so the page sets one or the other.
+  brand: z.enum(GSC_BRANDED_CLASSIFICATIONS).optional(),
   // ISO-3166-1 alpha-3, the code GSC returns in `country` dimension keys.
   country: z
     .string()
@@ -72,10 +133,18 @@ export const searchPerformanceTableInputSchema = z.object({
     .default(SEARCH_PERFORMANCE_DEFAULT_PAGE_SIZE),
 });
 
-/** Export pulls the full dataset (capped) rather than a single page. */
-export const searchPerformanceTableExportInputSchema = z.object({
+/** One whole dimension under the page's filters: the export (capped, rather
+ *  than a single page) and the biggest changes between periods. */
+export const searchPerformanceDimensionInputSchema = z.object({
   ...searchPerformanceFilterShape,
   dimension: z.enum(SEARCH_PERFORMANCE_TABLE_DIMENSIONS),
+});
+
+/** One query or page, opened from a table row. */
+export const searchPerformanceDetailInputSchema = z.object({
+  ...searchPerformanceFilterShape,
+  dimension: z.enum(SEARCH_PERFORMANCE_TABLE_DIMENSIONS),
+  key: z.string().min(1).max(4096),
 });
 
 export const SEARCH_PERFORMANCE_TABS = [
@@ -93,8 +162,11 @@ const textMatchParam = z
 /** /p/$projectId/search-performance query params. */
 export const searchPerformanceSearchSchema = z.object({
   tab: z.enum(SEARCH_PERFORMANCE_TABS).optional().catch(undefined),
+  type: z.enum(SEARCH_PERFORMANCE_TYPES).optional().catch(undefined),
+  scope: z.enum(SEARCH_PERFORMANCE_SCOPES).optional().catch(undefined),
   range: z.enum(SEARCH_PERFORMANCE_RANGES).optional().catch(undefined),
   device: z.enum(GSC_DEVICES).optional().catch(undefined),
+  brand: z.enum(GSC_BRANDED_CLASSIFICATIONS).optional().catch(undefined),
   country: z.string().length(3).optional().catch(undefined),
   pageText: searchTextParam,
   pageMatch: textMatchParam,

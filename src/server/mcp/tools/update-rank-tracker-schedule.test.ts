@@ -3,7 +3,7 @@ import { updateRankTrackerScheduleTool } from "./update-rank-tracker-schedule";
 import { makeToolContext } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
-  getProjectForOrganization: vi.fn(),
+  getAccessibleProject: vi.fn(),
   getConfigById: vi.fn(),
   getKeywordsForConfig: vi.fn(),
   updateConfig: vi.fn(),
@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
-    getProjectForOrganization: mocks.getProjectForOrganization,
+    getAccessibleProject: mocks.getAccessibleProject,
   },
 }));
 vi.mock("@/server/auth/repositories/AuthRepository", () => ({
@@ -34,7 +34,7 @@ const trackerId = "c1f4c364-c41a-456a-96df-cd3a8c47de01";
 
 describe("update_rank_tracker_schedule", () => {
   beforeEach(() => {
-    mocks.getProjectForOrganization.mockResolvedValue({ id: "project_1" });
+    mocks.getAccessibleProject.mockResolvedValue({ id: "project_1" });
     mocks.getConfigById.mockResolvedValue({
       devices: "mobile",
       serpDepth: 50,

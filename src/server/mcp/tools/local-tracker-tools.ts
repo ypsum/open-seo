@@ -70,7 +70,16 @@ const createInput = {
     .max(200)
     .optional()
     .describe(
-      "Business name and address to look up the listing (charges a small business-info lookup). Ignored when business is given.",
+      "Business name and address to look up the listing (charges a small business-info lookup). Needs businessLocationName. Ignored when business is given.",
+    ),
+  businessLocationName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "Where to look the listing up: a canonical location name from search_serp_locations, e.g. the business's city.",
     ),
   keywords: localKeywordsSchema
     .min(1)
@@ -109,18 +118,21 @@ export const createLocalTrackerTool = {
   },
   handler: withMcpProjectAuth(async (args: CreateArgs, context) => {
     let business = args.business;
-    if (!business && args.businessQuery) {
-      business =
-        (await LocalSeoService.lookupBusiness(
+    if (!business && args.businessQuery && args.businessLocationName) {
+      business = (
+        await LocalSeoService.lookupBusiness(
+          args.projectId,
           args.businessQuery,
-          context.project,
+          args.businessLocationName,
+          context.project.languageCode,
           context.billing,
-        )) ?? undefined;
+        )
+      )[0]?.business;
     }
     if (!business) {
       throw new AppError(
         "VALIDATION_ERROR",
-        "Pass business, or a businessQuery that finds the Google Maps listing.",
+        "Pass business, or a businessQuery with businessLocationName that finds the Google Maps listing.",
       );
     }
     const tracker = await LocalSeoService.createTracker(
