@@ -10,3 +10,11 @@ export const SIGN_UP_EMAIL_REFUSED_MESSAGE =
  * or ChatGPT sign-up lands.
  */
 export const SIGN_UP_EMAIL_REFUSED_CODE = "email_not_accepted";
+
+/**
+ * Fork patch (ypsum): the same pair for a sign-up without an invitation
+ * (src/server/auth/invite-only.ts).
+ */
+export const SIGN_UP_INVITE_ONLY_MESSAGE =
+  "Registration is closed. Ask an administrator for an invitation.";
+export const SIGN_UP_INVITE_ONLY_CODE = "invite_only";

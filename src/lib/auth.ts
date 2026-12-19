@@ -10,6 +10,7 @@ import { captcha } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { assertSignUpEmailAccepted } from "@/server/auth/disposable-email";
+import { assertSignUpInvited } from "@/server/auth/invite-only";
 import * as d1Schema from "@/db/d1/schema";
 import { d1Db } from "@/db/d1/client";
 import { pgDb } from "@/db/pg/client";
@@ -206,7 +207,9 @@ function createAuth() {
         // stale key or a throttled caller included. The /mcp handler already logs
         // the response it returns at the right level (debug for 401, warn for 429),
         // so drop the duplicate.
-        if (message.startsWith("Failed to validate API key")) return;
+        // Better Auth types message as a string but logs a refused social sign-up
+        // with the error object itself.
+        if (String(message).startsWith("Failed to validate API key")) return;
         // "Failed to parse state" is user/browser behavior: a replayed OAuth
         // callback URL (back button, restored tab), or a consent screen left
         // open past the state's lifetime. The request already redirects the
@@ -404,6 +407,7 @@ function createAuth() {
             if (!isHostedAuthMode(env.AUTH_MODE)) {
               return { data: user };
             }
+            await assertSignUpInvited(user.email, ctx?.path);
             await assertSignUpEmailAccepted(user.email, ctx?.path);
             assertChatGptSignUpEmailVerified(user, ctx?.path);
             // Start new accounts with the analytics choice that applies to

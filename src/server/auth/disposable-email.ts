@@ -101,7 +101,10 @@ const mxLookupSchema = z.object({
 });
 
 /** Better Auth's routes for the redirect back from Google and ChatGPT. */
-const OAUTH_CALLBACK_PATHS = ["/callback/:id", "/oauth2/callback/:providerId"];
+export const OAUTH_CALLBACK_PATHS = [
+  "/callback/:id",
+  "/oauth2/callback/:providerId",
+];
 
 /**
  * Refuses a hosted sign-up from a throwaway mail service. `path` is the

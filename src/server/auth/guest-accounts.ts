@@ -7,6 +7,7 @@ import { requestPrivacyChoices } from "@/shared/privacy-choices";
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
 import { GuestAccountRepository } from "@/server/auth/repositories/GuestAccountRepository";
 import { ActivationRepository } from "@/server/features/activation/repositories/ActivationRepository";
+import { isInviteOnly } from "@/server/auth/invite-only";
 import { toHex } from "@/server/auth/org-slug";
 import {
   agentFromRedirectUri,
@@ -69,6 +70,9 @@ export async function checkGuestEligibility(
 ): Promise<GuestEligibility> {
   if (!isHostedAuthMode(env.AUTH_MODE)) {
     return { eligible: false, reason: "not_hosted" };
+  }
+  if (await isInviteOnly()) {
+    return { eligible: false, reason: "invite_only" };
   }
   if (!sendsCodeToAgent(redirectUri)) {
     return { eligible: false, reason: "redirect_uri" };
