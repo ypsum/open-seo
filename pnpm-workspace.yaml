@@ -81,25 +81,25 @@ overrides:
   # GHSA-737v-mqg7-c878 — waiting on better-auth
   defu: "^6.1.5"
   # GHSA-p98j-92pf-mc4p plus earlier XSS advisories — waiting on posthog-js
-  dompurify: "^3.4.16"
+  dompurify: "^3.5.0"
   # GHSA-v2hh-gcrm-f6hx, GHSA-7p8r-x3mc-p8w7, GHSA-4c8g-83qw-93j6 — waiting on @modelcontextprotocol/sdk
-  fast-uri: "^3.1.6"
+  fast-uri: "^3.1.9"
   # 9 advisories incl. GHSA-88fw-hqm2-52qc (CORS) — waiting on @modelcontextprotocol/sdk
-  hono: "^4.13.5"
+  hono: "^4.13.16"
   # GHSA-mwp4-54f8-5fhr plus September 2026 subnet/classification fixes
-  ip-address: "^10.7.1"
+  ip-address: "^10.7.4"
   # GHSA-5p4m-2wfm-xmqj — waiting on @tanstack/start-plugin-core
   js-yaml: "^4.3.2"
   # GHSA-v6wh-96g9-6wx3 — waiting on @tanstack/devtools-vite
-  launch-editor: "^2.14.1"
+  launch-editor: "^2.14.2"
   # GHSA-qx2v-qp2m-jg93, GHSA-r28c-9q8g-f849 — waiting on vite
   postcss: "^8.5.23"
   # GHSA-q8mj-m7cp-5q26 — waiting on @modelcontextprotocol/sdk
-  qs: "^6.16.0"
+  qs: "^6.16.1"
   # GHSA-w7jw-789q-3m8p — waiting on @tanstack/devtools-vite
-  shell-quote: "^1.8.4"
+  shell-quote: "^1.11.0"
   # GHSA-v3rj-xjv7-4jmq — waiting on knip
-  smol-toml: "^1.7.1"
+  smol-toml: "^1.9.0"
   # September 2026 TLS/cache/DoS fixes plus earlier advisories — cheerio/miniflare (undici 8 is fine)
   "undici@7": "^7.29.1"
   # GHSA-67mh-4wv8-2f99 — update drizzle-kit's legacy loader instead of ignoring it.
@@ -108,8 +108,8 @@ overrides:
   "miniflare>sharp": "^0.35.5"
   # September 2026 advisories: keep these fixes within each supported major.
   "@ai-sdk/provider-utils@4": "^4.0.33"
-  "@hono/node-server@1": "^1.19.15"
-  "body-parser@2": "^2.3.0"
+  "@hono/node-server@1": "^1.19.18"
+  "body-parser@2": "^2.4.0"
   browserslist: "^4.28.7"
   baseline-browser-mapping: "^2.11.0"
   # autumn-js uses query-string 9, which supports the patched ESM decoder.
@@ -118,6 +118,17 @@ overrides:
   mysql2: "^3.23.1"
   "nanoid@3": "^3.3.18"
   "toml@4": "^4.2.0"
+  # December 2026 advisories, each within the major its parents already use.
+  "cross-spawn@7": "^7.1.1"
+  "isomorphic-git@1": "^1.38.8"
+  "mongodb@7": "^7.9.0"
+  "proxy-addr@2": "^2.0.8"
+  "semver@6": "^6.3.2"
+  "semver@7": "^7.8.6"
+  "seroval@1": "^1.6.11"
+  "source-map-js@1": "^1.2.2"
+  "systeminformation@5": "^5.33.16"
+  "ws@8": "^8.23.0"
 
 # Cloudflare echoes targeted placement back as `{ mode: "targeted" }` without
 # `region`; 0.28.2's response schema requires it, so alchemy fails a deploy
