@@ -1,6 +1,9 @@
 import { ACCOUNT_DELETION_SCHEDULED_ERROR } from "@/shared/account-deletion";
 import { CHATGPT_EMAIL_NOT_VERIFIED_CODE } from "@/shared/chatgpt-sign-in";
-import { SIGN_UP_EMAIL_REFUSED_CODE } from "@/shared/sign-up-email";
+import {
+  SIGN_UP_EMAIL_REFUSED_CODE,
+  SIGN_UP_INVITE_ONLY_CODE,
+} from "@/shared/sign-up-email";
 
 /**
  * Plain-language copy for OAuth failures, shared by the connect-surface
@@ -46,6 +49,11 @@ export function googleAuthErrorCopy(
       return {
         title: "We can't accept that email address",
         description: "Sign up with a different one.",
+      };
+    case SIGN_UP_INVITE_ONLY_CODE:
+      return {
+        title: "Registration is closed",
+        description: "Ask an administrator for an invitation.",
       };
     case "state_mismatch":
       return {
