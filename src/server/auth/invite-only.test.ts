@@ -1,3 +1,4 @@
+import { UnsecuredJWT } from "jose";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAuth } from "@/lib/auth";
@@ -35,6 +36,12 @@ vi.mock("@/server/auth/repositories/AuthRepository", () => ({
 vi.mock("@/server/auth/repositories/GuestAccountRepository", () => ({
   GuestAccountRepository: { countForIpHash: async () => 0 },
 }));
+vi.mock("@/server/account-deletion/signInBlock", () => ({
+  assertNotScheduledForDeletion: async () => {},
+}));
+vi.mock("@/server/auth/default-hosted-organization", () => ({
+  resolveSignInHostedOrganization: async () => null,
+}));
 vi.mock("@/server/email/loops", () => ({
   sendHostedVerificationEmail: vi.fn(),
   upsertHostedSignupContact: vi.fn(),
@@ -60,6 +67,38 @@ const signUp = (email: string) =>
   getAuth().api.signUpEmail({
     body: { email, password: "a-long-password", name: "Someone" },
   });
+
+/** Runs one Google sign-in and returns where its callback redirects. */
+async function googleSignIn(email: string) {
+  const idToken = new UnsecuredJWT({ email, email_verified: true, name: "Ada" })
+    .setSubject(`google-${email}`)
+    .encode();
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ id_token: idToken, token_type: "Bearer" }),
+  );
+  const started = await getAuth().handler(
+    new Request("http://localhost/api/auth/sign-in/social", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: "google", callbackURL: "/app" }),
+    }),
+  );
+  const { url } = await started.json<{ url: string }>();
+  const callback = await getAuth().handler(
+    new Request(
+      `http://localhost/api/auth/callback/google?code=c&state=${new URL(url).searchParams.get("state")}`,
+      {
+        headers: {
+          cookie: started.headers
+            .getSetCookie()
+            .map((cookie) => cookie.split(";")[0])
+            .join("; "),
+        },
+      },
+    ),
+  );
+  return callback.headers.get("location") ?? "";
+}
 
 const guestEligibility = () =>
   checkGuestEligibility(
@@ -91,6 +130,23 @@ describe("OPENSEO_INVITE_ONLY", () => {
   it("lets an invited address sign up", async () => {
     await signUp("invitee@example.com");
     expect(db.user).toHaveLength(1);
+  });
+
+  it("creates no account for an uninvited Google sign-in", async () => {
+    const location = await googleSignIn("stranger@example.com");
+    expect(location).toContain("/auth-error");
+    expect(location).toContain("error=invite_only");
+    expect(db.user).toHaveLength(0);
+  });
+
+  it("keeps letting existing Google accounts sign in", async () => {
+    vi.stubEnv("OPENSEO_INVITE_ONLY", "");
+    await googleSignIn("member@example.com");
+    vi.stubEnv("OPENSEO_INVITE_ONLY", "1");
+
+    await expect(googleSignIn("member@example.com")).resolves.toBe("/app");
+    expect(db.user).toHaveLength(1);
+    expect(db.session).toHaveLength(2);
   });
 
   it("gives no guest account to an AI app", async () => {
