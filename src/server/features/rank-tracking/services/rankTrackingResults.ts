@@ -1,7 +1,7 @@
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 import { toRankTrackingTimestamp } from "@/server/features/rank-tracking/rankTrackingTimestamps";
 import { AppError } from "@/server/lib/errors";
-import { decodeSerpExtras } from "@/server/lib/dataforseo/serpExtras";
+import { decodeSerpExtras } from "@/server/lib/serpExtras";
 import type { ComparePeriod } from "@/types/schemas/rank-tracking-search";
 import type {
   RankTrackingDeviceResult,
