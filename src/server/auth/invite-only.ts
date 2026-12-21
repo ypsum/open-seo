@@ -4,8 +4,7 @@
 // email address (the first account on an empty installation is exempt), the
 // rule password mode already follows. The check runs where Better Auth creates
 // the user row, so it covers the email form and every social sign-in alike;
-// existing accounts sign in as before. Guest accounts never pass that hook and
-// are refused in checkGuestEligibility.
+// existing accounts sign in as before.
 import { APIError } from "better-auth/api";
 import { OAUTH_CALLBACK_PATHS } from "@/server/auth/disposable-email";
 import { getOptionalEnvValue } from "@/server/lib/runtime-env";

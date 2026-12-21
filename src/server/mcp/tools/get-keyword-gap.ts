@@ -191,7 +191,7 @@ export const getKeywordGapTool = {
           ran: false,
           domain: ownDomain,
           competitors,
-          gaps: [],
+          gaps: new Array<Record<string, unknown>>(),
           totalGaps: 0,
         },
       });

@@ -2,7 +2,6 @@ import { UnsecuredJWT } from "jose";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAuth } from "@/lib/auth";
-import { checkGuestEligibility } from "./guest-accounts";
 
 // The real Better Auth instance on an in-memory database, so the test fails if
 // the check is ever dropped from the user-create hook.
@@ -34,7 +33,7 @@ vi.mock("@/server/auth/repositories/AuthRepository", () => ({
   AuthRepository: repository,
 }));
 vi.mock("@/server/auth/repositories/GuestAccountRepository", () => ({
-  GuestAccountRepository: { countForIpHash: async () => 0 },
+  GuestAccountRepository: { isRetiredUser: async () => false },
 }));
 vi.mock("@/server/account-deletion/signInBlock", () => ({
   assertNotScheduledForDeletion: async () => {},
@@ -100,14 +99,6 @@ async function googleSignIn(email: string) {
   return callback.headers.get("location") ?? "";
 }
 
-const guestEligibility = () =>
-  checkGuestEligibility(
-    new Request("http://localhost/connect", {
-      headers: { "cf-connecting-ip": "203.0.113.5" },
-    }),
-    "https://claude.ai/callback",
-  );
-
 describe("OPENSEO_INVITE_ONLY", () => {
   beforeEach(() => {
     for (const table of ["user", "account", "session", "verification"]) {
@@ -149,17 +140,9 @@ describe("OPENSEO_INVITE_ONLY", () => {
     expect(db.session).toHaveLength(2);
   });
 
-  it("gives no guest account to an AI app", async () => {
-    await expect(guestEligibility()).resolves.toEqual({
-      eligible: false,
-      reason: "invite_only",
-    });
-  });
-
   it("leaves registration as it was when unset", async () => {
     vi.stubEnv("OPENSEO_INVITE_ONLY", "");
     await signUp("stranger@example.com");
     expect(db.user).toHaveLength(1);
-    await expect(guestEligibility()).resolves.toMatchObject({ eligible: true });
   });
 });

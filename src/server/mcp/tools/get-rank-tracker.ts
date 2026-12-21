@@ -3,11 +3,13 @@ import { sortBy } from "remeda";
 import { RankTrackingService } from "@/server/features/rank-tracking/services/RankTrackingService";
 import {
   isOutOfCreditsRunError,
+  isScheduledCheckQueued,
   isUnsupportedLocationRunError,
+  QUEUED_CHECK_COPY,
   type RankTrackingSkipReason,
 } from "@/shared/rank-tracking";
 import { mcpResponse } from "@/server/mcp/formatters";
-import { buildProjectMeta } from "@/server/mcp/context";
+import { buildProjectMeta, withSavedResultLink } from "@/server/mcp/context";
 import {
   looseObjectOutputSchema,
   optionalMetaOutputSchema,
@@ -111,6 +113,13 @@ const CONFIG_COLUMNS: McpTableColumn<unknown>[] = [
   { header: "devices", value: (row) => readPath(row, "devices") },
   { header: "depth", value: (row) => readPath(row, "serpDepth") },
   { header: "schedule", value: (row) => readPath(row, "scheduleInterval") },
+  {
+    header: "next check",
+    value: (row) =>
+      readPath(row, "scheduledCheckQueued") === true
+        ? `queued since ${String(readPath(row, "nextCheckAt"))}`
+        : readPath(row, "nextCheckAt"),
+  },
   { header: "last checked", value: (row) => readPath(row, "lastCheckedAt") },
   { header: "skip reason", value: (row) => readPath(row, "lastSkipReason") },
   { header: "trackerId", value: (row) => readPath(row, "id") },
@@ -203,7 +212,7 @@ export const getRankTrackerTool = {
   config: {
     title: "Get rank tracker",
     description:
-      "Read a project's rank trackers and their latest Google positions. Without trackerId, lists every tracker in the project. With trackerId, returns its config and a page of the latest keyword positions, pinned keywords first, each with the trackingKeywordId used for removals and pins and a googleSerpUrl that opens a live Google search for the keyword in its market; use offset and limit for more keywords. lastCheckedAt shows how fresh a position is. A null position means the domain was not found in the results the check returned, which can be fewer than serpDepth, so it does not prove the domain ranks below serpDepth. localPackPosition is the place in the map pack (matched by domain or business name; null = not in it), aiOverview says whether the AI Overview mentions the business and links the domain (null = no AI Overview loaded on that page); both are missing on snapshots from before they were recorded. Uses no credits. When no tracker exists, use create_rank_tracker; to manage one, use add_rank_tracking_keywords, remove_rank_tracking_keywords, pin_rank_tracking_keywords, run_rank_tracker, set_rank_tracker_schedule, or archive_rank_tracker; for positions over time, use get_rank_history. For a local business's Google Maps grid ranks, use get_local_rank_tracker.",
+      "Read a project's rank trackers and their latest Google positions. Without trackerId, lists every tracker in the project. With trackerId, returns its config and a page of the latest keyword positions, pinned keywords first, each with the trackingKeywordId used for removals and pins and a googleSerpUrl that opens a live Google search for the keyword in its market; use offset and limit for more keywords. lastCheckedAt shows how fresh a position is; scheduledCheckQueued means a scheduled check is past its time and waiting to start, which it does on its own. A null position means the domain was not found in the results the check returned, which can be fewer than serpDepth, so it does not prove the domain ranks below serpDepth. localPackPosition is the place in the map pack (matched by domain or business name; null = not in it), aiOverview says whether the AI Overview mentions the business and links the domain (null = no AI Overview loaded on that page); both are missing on snapshots from before they were recorded. Uses no credits. When no tracker exists, use create_rank_tracker; to manage one, use add_rank_tracking_keywords, remove_rank_tracking_keywords, pin_rank_tracking_keywords, run_rank_tracker, set_rank_tracker_schedule, or archive_rank_tracker; for positions over time, use get_rank_history. For a local business's Google Maps grid ranks, use get_local_rank_tracker.",
     inputSchema,
     outputSchema: z
       .object({
@@ -249,10 +258,15 @@ export const getRankTrackerTool = {
       const text =
         configs.length === 0
           ? "No rank trackers configured for this project."
-          : `Rank trackers (${configs.length}):\n${formatMcpTable(
-              configs,
-              CONFIG_COLUMNS,
-            )}`;
+          : [
+              `Rank trackers (${configs.length}):`,
+              formatMcpTable(configs, CONFIG_COLUMNS),
+              ...(configs.some((config) => config.scheduledCheckQueued)
+                ? [
+                    "A queued check will start on its own when we have capacity; nothing needs fixing.",
+                  ]
+                : []),
+            ].join("\n");
       return mcpResponse({
         text,
         meta: buildProjectMeta(
@@ -264,10 +278,20 @@ export const getRankTrackerTool = {
       });
     }
 
-    const { config, results } = await RankTrackingService.getTracker(
+    const tracker = await RankTrackingService.getTracker(
       args.trackerId,
       args.projectId,
     );
+    const { results } = tracker;
+    const runStatus = results.run?.status;
+    const config = {
+      ...tracker.config,
+      scheduledCheckQueued: isScheduledCheckQueued(
+        tracker.config,
+        runStatus === "pending" || runStatus === "running",
+        Date.now(),
+      ),
+    };
     const offset = args.offset ?? 0;
     const limit = args.limit ?? 100;
     // Pinned keywords first, as in the app's keyword table; the stable
@@ -291,6 +315,11 @@ export const getRankTrackerTool = {
       `Keyword page: offset=${offset}, limit=${limit}, ${rows.length} of ${totalCount} rows.${nextOffset !== null ? ` Next page: offset=${nextOffset}.` : ""} If text is truncated, repeat offset=${offset} with a smaller limit.`,
       `Schedule: ${config.scheduleInterval}, devices: ${config.devices}, depth: ${config.serpDepth}, location: ${formatLocation(config.locationCode, config.locationName)}, lang: ${config.languageCode}`,
       formatLatestRun(results.run),
+      ...(config.scheduledCheckQueued
+        ? [
+            `Scheduled check: queued since ${config.nextCheckAt}. ${QUEUED_CHECK_COPY} Nothing needs fixing.`,
+          ]
+        : []),
       ...(formatSkipReason(config.lastSkipReason) ??
         (totalCount > 0 && !results.run
           ? [
@@ -306,13 +335,10 @@ export const getRankTrackerTool = {
           ? "No keywords at this offset."
           : formatMcpTable(rows, RANK_RESULT_COLUMNS),
     ].join("\n");
+    const trackerPath = `/p/${args.projectId}/rank-tracking/${args.trackerId}`;
     return mcpResponse({
-      text,
-      meta: buildProjectMeta(
-        context,
-        args.projectId,
-        `/p/${args.projectId}/rank-tracking/${args.trackerId}`,
-      ),
+      text: withSavedResultLink(text, context, trackerPath),
+      meta: buildProjectMeta(context, args.projectId, trackerPath),
       structuredContent: {
         config,
         results: { ...results, rows, totalCount, offset, limit, nextOffset },
