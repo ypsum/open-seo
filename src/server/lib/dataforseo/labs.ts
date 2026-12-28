@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- fork (ypsum): our additions push this upstream file just over the limit */
 import { z } from "zod";
 import { dataforseoPost } from "@/server/lib/dataforseo/core";
 import {
@@ -402,14 +403,18 @@ export async function fetchKeywordOverview(input: {
 }): Promise<DataforseoApiResponse<KeywordOverviewItem[]>> {
   const response = await dataforseoPost<
     DataforseoItemsTask<KeywordOverviewItem>
-  >("/v3/dataforseo_labs/google/keyword_overview/live", [
-    {
-      keywords: input.keywords,
-      location_code: input.locationCode,
-      language_code: input.languageCode,
-      include_clickstream_data: input.includeClickstreamData ?? false,
-    },
-  ]);
+  >(
+    "/v3/dataforseo_labs/google/keyword_overview/live",
+    [
+      {
+        keywords: input.keywords,
+        location_code: input.locationCode,
+        language_code: input.languageCode,
+        include_clickstream_data: input.includeClickstreamData ?? false,
+      },
+    ],
+    { retryLimits: true },
+  );
   const task = assertOk(response);
   return {
     data: task.result?.[0]?.items ?? [],
