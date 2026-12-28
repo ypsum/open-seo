@@ -92,6 +92,9 @@ const COLUMNS: McpTableColumn<BacklinkGapEntry>[] = [
   },
 ];
 
+const estimate = (target: string, limit: number) =>
+  dataforseoPricing.backlinks.referringDomains({ target, limit });
+
 export const getBacklinkGapTool = {
   name: "get_backlink_gap",
   config: {
@@ -138,8 +141,6 @@ export const getBacklinkGapTool = {
 
     const competitorLimit = args.competitorLimit ?? 300;
     const hideSpam = args.hideSpam ?? true;
-    const estimate = (target: string, limit: number) =>
-      dataforseoPricing.backlinks.referringDomains({ target, limit });
     const estimatedCostUsd =
       Math.round(
         (estimate(ownDomain, OWN_LIMIT) +

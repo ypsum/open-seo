@@ -5,6 +5,7 @@
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 import { RankTrackingService } from "@/server/features/rank-tracking/services/RankTrackingService";
 import { AppError } from "@/server/lib/errors";
+import { getSerpPricing, quoteRankCheck } from "@/server/lib/serp-provider";
 import {
   estimateScheduledRankCheckCredits,
   isScheduledRankTrackingInterval,
@@ -36,9 +37,11 @@ async function updateSchedule(input: {
       input.configId,
     );
     scheduledEstimate = estimateScheduledRankCheckCredits(
-      keywords.map((kw) => kw.keyword),
-      config.devices,
-      config.serpDepth,
+      quoteRankCheck(
+        await getSerpPricing(config),
+        keywords.map((kw) => kw.keyword),
+        config,
+      ),
       input.scheduleInterval,
     );
     if (

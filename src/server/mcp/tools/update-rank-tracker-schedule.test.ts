@@ -26,6 +26,10 @@ vi.mock(
     },
   }),
 );
+vi.mock("@/server/lib/serp-provider", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getSerpPricing: vi.fn(async () => "dataforseo"),
+}));
 vi.mock("@/server/features/rank-tracking/services/RankTrackingService", () => ({
   RankTrackingService: { updateConfig: mocks.updateConfig },
 }));
